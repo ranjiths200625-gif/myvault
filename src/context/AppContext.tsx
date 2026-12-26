@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { FolderItem, FileItem, TodoItem, ThemeMode } from '@/types';
 import { INITIAL_FOLDERS, INITIAL_FILES, INITIAL_TODOS } from '@/data/seedData';
+import { supabase } from '@/lib/supabase';
 
 interface AppContextValue {
   isAuthenticated: boolean;
@@ -64,6 +65,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setHydrated(true);
     }
+
+    if (supabase) {
+      Promise.all([
+        supabase.from('folders').select('*').order('created_at', { ascending: false }),
+        supabase.from('files').select('*').order('updated_at', { ascending: false }),
+        supabase.from('todos').select('*').order('created_at', { ascending: false }),
+      ])
+        .then(([foldersRes, filesRes, todosRes]) => {
+          if (!foldersRes.error && foldersRes.data && foldersRes.data.length > 0) {
+            setFolders(
+              foldersRes.data.map((r) => ({
+                id: r.id,
+                name: r.name,
+                subject: r.subject,
+                description: r.description,
+                color: r.color,
+                createdAt: r.created_at,
+              }))
+            );
+          }
+          if (!filesRes.error && filesRes.data && filesRes.data.length > 0) {
+            setFiles(
+              filesRes.data.map((r) => ({
+                id: r.id,
+                folderId: r.folder_id,
+                name: r.name,
+                type: r.type,
+                size: r.size,
+                updatedAt: r.updated_at,
+                dataUrl: r.data_url ?? undefined,
+                slides: r.slides ?? undefined,
+                notes: r.notes || '',
+              }))
+            );
+          }
+          if (!todosRes.error && todosRes.data && todosRes.data.length > 0) {
+            setTodos(
+              todosRes.data.map((r) => ({
+                id: r.id,
+                title: r.title,
+                completed: r.completed,
+                createdAt: r.created_at,
+                reminderAt: r.reminder_at ?? undefined,
+                reminderTriggered: r.reminder_triggered,
+              }))
+            );
+          }
+        })
+        .catch(() => {
+          // Keep localStorage / seed data if Supabase tables are not ready
+        });
+    }
   }, []);
 
   useEffect(() => {
@@ -102,11 +155,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     setFolders((prev) => [newFolder, ...prev]);
+    if (supabase) {
+      void supabase.from('folders').insert({
+        id: newFolder.id,
+        name: newFolder.name,
+        subject: newFolder.subject,
+        description: newFolder.description,
+        color: newFolder.color,
+        created_at: newFolder.createdAt,
+      });
+    }
   }, []);
 
   const deleteFolder = useCallback((id: string) => {
     setFolders((prev) => prev.filter((f) => f.id !== id));
     setFiles((prev) => prev.filter((file) => file.folderId !== id));
+    if (supabase) {
+      void supabase.from('folders').delete().eq('id', id);
+    }
   }, []);
 
   const addFile = useCallback((file: Omit<FileItem, 'id' | 'updatedAt'>) => {
@@ -116,18 +182,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updatedAt: new Date().toISOString(),
     };
     setFiles((prev) => [newFile, ...prev]);
+    if (supabase) {
+      void supabase.from('files').insert({
+        id: newFile.id,
+        folder_id: newFile.folderId,
+        name: newFile.name,
+        type: newFile.type,
+        size: newFile.size,
+        updated_at: newFile.updatedAt,
+        data_url: newFile.dataUrl ?? null,
+        slides: newFile.slides ?? null,
+        notes: newFile.notes,
+      });
+    }
   }, []);
 
   const deleteFile = useCallback((id: string) => {
     setFiles((prev) => prev.filter((f) => f.id !== id));
+    if (supabase) {
+      void supabase.from('files').delete().eq('id', id);
+    }
   }, []);
 
   const updateFileNotes = useCallback((fileId: string, notes: string) => {
+    const updatedAt = new Date().toISOString();
     setFiles((prev) =>
       prev.map((f) =>
-        f.id === fileId ? { ...f, notes, updatedAt: new Date().toISOString() } : f
+        f.id === fileId ? { ...f, notes, updatedAt } : f
       )
     );
+    if (supabase) {
+      void supabase.from('files').update({ notes, updated_at: updatedAt }).eq('id', fileId);
+    }
   }, []);
 
   const addTodo = useCallback((title: string, reminderAt?: string) => {
@@ -140,16 +226,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reminderTriggered: false,
     };
     setTodos((prev) => [newTodo, ...prev]);
+    if (supabase) {
+      void supabase.from('todos').insert({
+        id: newTodo.id,
+        title: newTodo.title,
+        completed: newTodo.completed,
+        created_at: newTodo.createdAt,
+        reminder_at: newTodo.reminderAt ?? null,
+        reminder_triggered: false,
+      });
+    }
   }, []);
 
   const toggleTodo = useCallback((id: string) => {
     setTodos((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t))
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        const nextCompleted = !t.completed;
+        if (supabase) {
+          void supabase.from('todos').update({ completed: nextCompleted }).eq('id', id);
+        }
+        return { ...t, completed: nextCompleted };
+      })
     );
   }, []);
 
   const deleteTodo = useCallback((id: string) => {
     setTodos((prev) => prev.filter((t) => t.id !== id));
+    if (supabase) {
+      void supabase.from('todos').delete().eq('id', id);
+    }
   }, []);
 
   const updateTodoReminder = useCallback((id: string, reminderAt?: string) => {
@@ -158,12 +264,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         t.id === id ? { ...t, reminderAt, reminderTriggered: false } : t
       )
     );
+    if (supabase) {
+      void supabase
+        .from('todos')
+        .update({ reminder_at: reminderAt ?? null, reminder_triggered: false })
+        .eq('id', id);
+    }
   }, []);
 
   const markReminderTriggered = useCallback((id: string) => {
     setTodos((prev) =>
       prev.map((t) => (t.id === id ? { ...t, reminderTriggered: true } : t))
     );
+    if (supabase) {
+      void supabase.from('todos').update({ reminder_triggered: true }).eq('id', id);
+    }
   }, []);
 
   return (
