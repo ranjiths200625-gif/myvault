@@ -29,3 +29,8 @@ create table if not exists public.todos (
   reminder_at timestamptz,
   reminder_triggered boolean not null default false
 );
+
+-- Allow read/write access with the publishable (anon) key for this personal app
+alter table public.folders disable row level security;
+alter table public.files disable row level security;
+alter table public.todos disable row level security;

@@ -156,14 +156,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     setFolders((prev) => [newFolder, ...prev]);
     if (supabase) {
-      void supabase.from('folders').insert({
-        id: newFolder.id,
-        name: newFolder.name,
-        subject: newFolder.subject,
-        description: newFolder.description,
-        color: newFolder.color,
-        created_at: newFolder.createdAt,
-      });
+      supabase
+        .from('folders')
+        .insert({
+          id: newFolder.id,
+          name: newFolder.name,
+          subject: newFolder.subject,
+          description: newFolder.description,
+          color: newFolder.color,
+          created_at: newFolder.createdAt,
+        })
+        .then(({ error }) => {
+          if (error) console.error('[Supabase] Failed to save folder:', error.message);
+        });
     }
   }, []);
 
@@ -171,36 +176,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setFolders((prev) => prev.filter((f) => f.id !== id));
     setFiles((prev) => prev.filter((file) => file.folderId !== id));
     if (supabase) {
-      void supabase.from('folders').delete().eq('id', id);
+      supabase
+        .from('folders')
+        .delete()
+        .eq('id', id)
+        .then(({ error }) => {
+          if (error) console.error('[Supabase] Failed to delete folder:', error.message);
+        });
     }
   }, []);
 
-  const addFile = useCallback((file: Omit<FileItem, 'id' | 'updatedAt'>) => {
-    const newFile: FileItem = {
-      ...file,
-      id: `file-${Date.now()}`,
-      updatedAt: new Date().toISOString(),
-    };
-    setFiles((prev) => [newFile, ...prev]);
-    if (supabase) {
-      void supabase.from('files').insert({
-        id: newFile.id,
-        folder_id: newFile.folderId,
-        name: newFile.name,
-        type: newFile.type,
-        size: newFile.size,
-        updated_at: newFile.updatedAt,
-        data_url: newFile.dataUrl ?? null,
-        slides: newFile.slides ?? null,
-        notes: newFile.notes,
-      });
-    }
-  }, []);
+  const addFile = useCallback(
+    (file: Omit<FileItem, 'id' | 'updatedAt'>) => {
+      const newFile: FileItem = {
+        ...file,
+        id: `file-${Date.now()}`,
+        updatedAt: new Date().toISOString(),
+      };
+      setFiles((prev) => [newFile, ...prev]);
+      if (supabase) {
+        const parentFolder = folders.find((f) => f.id === newFile.folderId);
+        const saveFile = async () => {
+          if (parentFolder) {
+            const { error: folderErr } = await supabase!.from('folders').upsert({
+              id: parentFolder.id,
+              name: parentFolder.name,
+              subject: parentFolder.subject,
+              description: parentFolder.description,
+              color: parentFolder.color,
+              created_at: parentFolder.createdAt,
+            });
+            if (folderErr) {
+              console.error('[Supabase] Failed to sync parent folder:', folderErr.message);
+            }
+          }
+          const { error } = await supabase!.from('files').insert({
+            id: newFile.id,
+            folder_id: newFile.folderId,
+            name: newFile.name,
+            type: newFile.type,
+            size: newFile.size,
+            updated_at: newFile.updatedAt,
+            data_url: newFile.dataUrl ?? null,
+            slides: newFile.slides ?? null,
+            notes: newFile.notes,
+          });
+          if (error) console.error('[Supabase] Failed to save file:', error.message);
+        };
+        void saveFile();
+      }
+    },
+    [folders]
+  );
 
   const deleteFile = useCallback((id: string) => {
     setFiles((prev) => prev.filter((f) => f.id !== id));
     if (supabase) {
-      void supabase.from('files').delete().eq('id', id);
+      supabase
+        .from('files')
+        .delete()
+        .eq('id', id)
+        .then(({ error }) => {
+          if (error) console.error('[Supabase] Failed to delete file:', error.message);
+        });
     }
   }, []);
 
@@ -212,7 +250,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       )
     );
     if (supabase) {
-      void supabase.from('files').update({ notes, updated_at: updatedAt }).eq('id', fileId);
+      supabase
+        .from('files')
+        .update({ notes, updated_at: updatedAt })
+        .eq('id', fileId)
+        .then(({ error }) => {
+          if (error) console.error('[Supabase] Failed to update file notes:', error.message);
+        });
     }
   }, []);
 
